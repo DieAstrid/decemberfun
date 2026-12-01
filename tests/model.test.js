@@ -177,3 +177,23 @@ test('overall distribution separates unvisited from repeated unanswered visits a
   s = M.updateApartmentSkip(s, area.id, entrance.id, entrance.apartments[0].id, false, '');
   assert.deepEqual(M.overallApartmentStats(s), { total: 6, open: 3, revisit: 1, done: 2, skipped: 0 });
 });
+
+test('searchApartmentNotes finds only non-empty notes case-insensitively across areas', () => {
+  let state = M.emptyState();
+  let area, entrance;
+  ({ state, area } = M.addArea(state, { name: 'Nord' }));
+  ({ state, entrance } = M.addEntrance(state, area.id, { name: 'Haus 1', floors: 1, apartmentsPerFloor: 3 }));
+  state = M.updateApartmentNote(state, area.id, entrance.id, entrance.apartments[0].id, 'Bitte bei Familie Müller klingeln');
+  state = M.updateApartmentNote(state, area.id, entrance.id, entrance.apartments[1].id, '   ');
+  let south, other;
+  ({ state, area: south } = M.addArea(state, { name: 'Süd' }));
+  ({ state, entrance: other } = M.addEntrance(state, south.id, { name: 'Haus 2', floors: 1, apartmentsPerFloor: 1 }));
+  state = M.updateApartmentNote(state, south.id, other.id, other.apartments[0].id, 'Schlüssel bei Frau Müller');
+  const matches = M.searchApartmentNotes(state, 'MÜLLER');
+  assert.deepEqual(matches.map(({ area: resultArea, entrance: resultEntrance, apartment }) => [resultArea.name, resultEntrance.name, apartment.id]), [
+    ['Nord', 'Haus 1', entrance.apartments[0].id],
+    ['Süd', 'Haus 2', other.apartments[0].id],
+  ]);
+  assert.deepEqual(M.searchApartmentNotes(state, '   '), []);
+  assert.deepEqual(M.searchApartmentNotes(state, 'nicht vorhanden'), []);
+});

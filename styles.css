@@ -132,7 +132,7 @@ input, textarea {
 .apt.recorded { border-left: 4px solid var(--primary); }
 .apt-summary { min-width: 0; }
 .apt-note { display: block; overflow-wrap: anywhere; }
-.apt .prev { display: block; margin-top: 4px; }
+.apt .prev, .apt .prev-year { display: block; margin-top: 4px; }
 .apt .q { margin: 8px 0 0; font-weight: 600; }
 .apartment-note { margin-top: 12px; }
 .floor h3 { position: sticky; top: 70px; background: var(--bg); padding: 4px 0; z-index: 4; }

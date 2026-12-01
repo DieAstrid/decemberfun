@@ -31,11 +31,14 @@ test('admin setup, assignments and user entrance management remain local and hid
   const toast = { textContent: '', className: '' };
   const elements = { main, nav, toast };
   let confirmed = true;
+  const downloadResult = {};
   const globals = {
     document: {
       documentElement: { dataset: {} },
       getElementById: (id) => elements[id],
       addEventListener: (event, fn) => listeners.set(event, fn),
+      createElement: () => ({ click() { downloadResult.filename = this.download; }, remove() {} }),
+      body: { appendChild() {} },
     },
     window: { addEventListener: (event, fn) => windowListeners.set(event, fn), scrollTo() {} },
     location: { hash: '#/', protocol: 'http:' },
@@ -104,8 +107,37 @@ test('admin setup, assignments and user entrance management remain local and hid
   assert.equal(JSON.stringify(adminConfig).includes('anfangspasswort'), false);
   await click({ action: 'finish-admin-setup' });
   assert.match(main.innerHTML, /Admin-Verwaltung/);
+  assert.match(main.innerHTML, /data-action="export-current-year-results"/);
+  assert.match(main.innerHTML, /Sammelergebnisse aktuelles Jahr exportieren/);
+  assert.match(main.innerHTML, /Eine Zeile pro Besuch mit Besuchsdatum im Kalenderjahr/);
   assert.doesNotMatch(main.innerHTML, /Sammelgang starten|Historie|Betrag speichern/);
   assert.doesNotMatch(nav.innerHTML, /Gang|Historie|Daten/);
+  const originalDate = globalThis.Date;
+  const exportYear = new originalDate().getFullYear();
+  let currentExportYear = exportYear;
+  const originalUrl = globalThis.URL;
+  class FixedDate extends originalDate {
+    constructor(...args) { super(...(args.length ? args : [currentExportYear, 11, 31, 12, 0])); }
+    static now() { return new originalDate(currentExportYear, 11, 31, 12, 0).getTime(); }
+  }
+  let downloadedBlob;
+  globalThis.Date = FixedDate;
+  globalThis.URL = {
+    createObjectURL(blob) { downloadedBlob = blob; return 'blob:local-test'; },
+    revokeObjectURL() {},
+  };
+  try {
+    await click({ action: 'export-current-year-results' });
+    assert.equal(downloadResult.filename, `sammelgebiet-sammelergebnis-${exportYear}.csv`);
+    assert.equal((await D.parseCsv(await downloadedBlob.text())).length, 2, 'the current year includes this visit');
+    currentExportYear++;
+    await click({ action: 'export-current-year-results' });
+    assert.equal(downloadResult.filename, `sammelgebiet-sammelergebnis-${currentExportYear}.csv`);
+    assert.equal(D.parseCsv(await downloadedBlob.text()).length, 1, 'the same button filters using the new year');
+  } finally {
+    globalThis.Date = originalDate;
+    globalThis.URL = originalUrl;
+  }
   navigate(`#/area/${area.id}`);
   assert.match(main.innerHTML, /<h2>Statistik<\/h2>/);
   assert.match(main.innerHTML, /Geöffnet \/ nicht geöffnet<\/span><strong>1 \/ 0<\/strong>/);
@@ -169,6 +201,7 @@ test('admin setup, assignments and user entrance management remain local and hid
   assert.match(main.innerHTML, /Teamgebiet/);
   assert.match(nav.innerHTML, /data-action="open-admin"[^>]*><span>⚙<\/span>Admin Access<\/button>/);
   assert.doesNotMatch(main.innerHTML, /Anderes Gebiet|Sammelgang|Betrag|Notiz bleibt lokal/);
+  assert.doesNotMatch(main.innerHTML, /export-current-year-results/);
   navigate(`#/area/${unassignedArea.id}`);
   assert.match(main.innerHTML, /Nicht gefunden/);
   navigate(`#/area/${area.id}`);

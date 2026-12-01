@@ -87,6 +87,23 @@ export function apartmentNumber(apt) {
   return apt.customNumber || String(apt.index);
 }
 
+export function searchApartmentNotes(state, query) {
+  const term = String(query ?? '').trim().toLocaleLowerCase('de');
+  if (!term) return [];
+  const results = [];
+  for (const area of state.areas) {
+    for (const entrance of area.entrances) {
+      for (const apt of entrance.apartments) {
+        const note = String(apt.note ?? '');
+        if (note.trim() && note.toLocaleLowerCase('de').includes(term)) {
+          results.push({ area, entrance, apartment: apt, note });
+        }
+      }
+    }
+  }
+  return results;
+}
+
 /**
  * Generates the apartment list for an entrance. IDs are deterministic (entrance/floor/position),
  * so editing an entrance keeps the history of apartments that still exist.
@@ -439,6 +456,14 @@ export function apartmentHistory(state, areaId, aptId) {
   return result;
 }
 
+/** Latest visit dated in the previous local calendar year, if any. */
+export function previousYearVisit(state, areaId, aptId, referenceDate = new Date()) {
+  const previousYear = referenceDate.getFullYear() - 1;
+  return apartmentHistory(state, areaId, aptId)
+    .filter((visit) => new Date(visit.at).getFullYear() === previousYear)
+    .reduce((latest, visit) => (!latest || new Date(visit.at) >= new Date(latest.at) ? visit : latest), null);
+}
+
 /**
  * Status of an apartment from the perspective of `sessionId` (or overall when omitted):
  * - current: visit recorded in this session (if any)
@@ -483,17 +508,22 @@ export function entranceStats(state, areaId, entranceId) {
   return { total: entrance.apartments.length, done, open: entrance.apartments.length - done, visited };
 }
 
-export function entranceCollectionStats(state, areaId, entranceId) {
+export function entranceCollectionStats(state, areaId, entranceId, { countNotOpenedAsDone = false } = {}) {
   const entrance = findEntrance(state, areaId, entranceId);
   if (!entrance) throw new Error('Eingang nicht gefunden.');
   let done = 0;
   let skipped = 0;
   let open = 0;
   for (const apt of entrance.apartments) {
-    const isDone = apartmentStatus(state, areaId, apt.id).done;
-    if (isDone) done++;
+    const status = apartmentStatus(state, areaId, apt.id);
+    const history = apartmentHistory(state, areaId, apt.id);
+    const hasUnresolvedComeBack = history.reduce((pending, visit) => {
+      if (visit.opened && visit.reason === REASONS.COME_BACK) return true;
+      return isVisitFinal(visit) ? false : pending;
+    }, false);
     if (apt.alwaysSkip) skipped++;
-    else if (!isDone) open++;
+    else if (status.done || (countNotOpenedAsDone && status.lastVisit?.opened === false && !hasUnresolvedComeBack)) done++;
+    else open++;
   }
   return { total: entrance.apartments.length, done, skipped, open };
 }

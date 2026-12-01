@@ -221,6 +221,50 @@ export function exportVisitsCsv(state) {
   return toCsv(rows);
 }
 
+/** Exports one row per visit whose visit timestamp falls within the selected calendar year. */
+export function exportCurrentYearResultsCsv(state, year = new Date().getFullYear()) {
+  if (!Number.isInteger(year)) throw new Error('Ungültiges Kalenderjahr.');
+  const rows = [[
+    'Gebiet', 'Gebiet-ID', 'Eingang', 'Eingang-ID', 'Adresse', 'Etage', 'Wohnung', 'Wohnungs-ID',
+    'Überschriebene Wohnungsnummer', 'Sammelgang-ID', 'Sammelgang Start', 'Sammelgang Ende',
+    'Sammelgang manuell erfasster Ist-Betrag', 'Besuchszeitpunkt', 'Geöffnet', 'Geld erhalten',
+    'Betrag', 'Grund', 'Wohnungsnotiz', 'Immer überspringen', 'Überspringen-Grund', 'Sammelgangnotiz',
+  ]];
+  for (const session of state.sessions) {
+    const area = findArea(state, session.areaId);
+    for (const visit of session.visits) {
+      if (new Date(visit.at).getFullYear() !== year) continue;
+      const entrance = area?.entrances.find((item) => item.id === visit.entranceId);
+      const apartment = entrance?.apartments.find((item) => item.id === visit.apartmentId);
+      rows.push([
+        area?.name ?? '',
+        area?.id ?? '',
+        entrance?.name ?? '',
+        entrance?.id ?? '',
+        entrance?.address ?? '',
+        apartment ? floorLabel(apartment.floor) : '',
+        apartment ? apartmentNumber(apartment) : '',
+        apartment?.id ?? visit.apartmentId,
+        apartment?.customNumber ?? '',
+        session.id,
+        session.startedAt,
+        session.endedAt ?? '',
+        fmtNum(session.manualAmount),
+        visit.at,
+        yesNo(visit.opened),
+        yesNo(visit.moneyReceived),
+        fmtNum(visit.amount),
+        visit.reason ? REASON_LABELS[visit.reason] : '',
+        apartment?.note ?? '',
+        yesNo(Boolean(apartment?.alwaysSkip)),
+        apartment?.skipReason ?? '',
+        session.note ?? '',
+      ]);
+    }
+  }
+  return toCsv(rows);
+}
+
 /** Includes apartment notes even when no visit has been recorded yet. */
 export function exportApartmentsCsv(state) {
   const rows = [['Gebiet', 'Eingang', 'Adresse', 'Etage', 'Wohnung', 'Wohnungsnotiz']];

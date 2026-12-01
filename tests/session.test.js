@@ -114,6 +114,61 @@ test('repeated visits: done apartments are hidden in later sessions and can be s
   assert.equal(M.areaProgress(s, area.id).collected, 15);
 });
 
+test('previous-year outcome selects the newest visit from that year and follows the stable apartment ID', () => {
+  let { s, area, entrance, apt } = setup();
+  const aptId = apt(0, 1);
+  const record = (startedAt, visitedAt, result, targetId = aptId) => {
+    let session;
+    ({ state: s, session } = M.startSession(s, area.id, new Date(startedAt)));
+    s = M.recordVisit(s, session.id, { entranceId: entrance.id, apartmentId: targetId, ...result }, new Date(visitedAt));
+    s = M.endSession(s, session.id, new Date(new Date(visitedAt).getTime() + 30 * 60 * 1000));
+  };
+  record('2024-06-01T10:00:00Z', '2024-06-01T10:10:00Z', { opened: true, moneyReceived: true, amount: 20 });
+  record('2025-02-01T10:00:00Z', '2025-02-01T10:10:00Z', { opened: false });
+  record('2025-11-01T10:00:00Z', '2025-11-01T10:10:00Z', { opened: true, moneyReceived: true, amount: 12 });
+  record('2026-02-01T10:00:00Z', '2026-02-01T10:10:00Z', { opened: false });
+  const boundaryAptId = apt(0, 2);
+  record('2024-12-31T23:00:00Z', '2025-01-01T00:10:00Z', {
+    opened: true, moneyReceived: true, amount: 7,
+  }, boundaryAptId);
+
+  const referenceDate = new Date('2026-12-01T12:00:00Z');
+  const previous = M.previousYearVisit(s, area.id, aptId, referenceDate);
+  assert.equal(previous.amount, 12, 'the latest outcome in the previous collection year wins');
+  assert.equal(previous.at, '2025-11-01T10:10:00.000Z');
+  assert.equal(M.previousYearVisit(s, area.id, apt(0, 3), referenceDate), null, 'apartments without a prior-year visit have no outcome');
+  assert.equal(M.previousYearVisit(s, area.id, boundaryAptId, referenceDate).amount, 7, 'the visit date determines the outcome year, even when its session began in the prior year');
+
+  s = M.updateApartmentNumber(s, area.id, entrance.id, aptId, '72');
+  const renamed = M.findEntrance(s, area.id, entrance.id).apartments.find((item) => item.id === aptId);
+  assert.equal(M.apartmentNumber(renamed), '72');
+  assert.equal(M.previousYearVisit(s, area.id, renamed.id, referenceDate).amount, 12);
+});
+
+test('entrance completion option counts non-opened visits but keeps skips and unresolved come-backs open', () => {
+  let { s, area, entrance, apt } = setup();
+  let first;
+  ({ state: s, session: first } = M.startSession(s, area.id, new Date('2026-01-01T10:00:00Z')));
+  const record = (sessionId, apartmentId, result) => {
+    s = M.recordVisit(s, sessionId, { entranceId: entrance.id, apartmentId, ...result });
+  };
+  record(first.id, apt(0, 1), { opened: false });
+  record(first.id, apt(0, 2), { opened: true, moneyReceived: false, reason: M.REASONS.COME_BACK });
+  record(first.id, apt(1, 1), { opened: true, moneyReceived: true, amount: 5 });
+  s = M.updateApartmentSkip(s, area.id, entrance.id, apt(1, 1), true, 'Später');
+  s = M.endSession(s, first.id, new Date('2026-01-01T11:00:00Z'));
+  let second;
+  ({ state: s, session: second } = M.startSession(s, area.id, new Date('2026-01-02T10:00:00Z')));
+  record(second.id, apt(0, 2), { opened: false });
+
+  assert.deepEqual(M.entranceCollectionStats(s, area.id, entrance.id), { total: 4, done: 0, skipped: 1, open: 3 });
+  assert.deepEqual(
+    M.entranceCollectionStats(s, area.id, entrance.id, { countNotOpenedAsDone: true }),
+    { total: 4, done: 1, skipped: 1, open: 2 },
+  );
+  assert.deepEqual(M.overallApartmentStats(s), { total: 4, open: 1, revisit: 2, done: 0, skipped: 1 });
+});
+
 test('permanently skipped apartments stay out of new sessions without changing historical visits', () => {
   let { s, area, entrance, apt } = setup();
   let first;

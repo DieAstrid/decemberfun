@@ -23,9 +23,9 @@ keine Laufzeit-Abhängigkeiten**. Alle Daten bleiben auf dem Gerät.
   in der Historie erhalten. In der Wohnungsverwaltung kann sie wieder aktiviert werden. Die
   Einstellung und der Grund sind Teil der JSON-Sicherung.
 - **Eingänge sortieren**: In der Gebietsansicht nach offenen Wohnungen oder Namen (A–Z, numerisch)
-  sortieren und vollständig erledigte Eingänge ausblenden. Dauerhaft übersprungene Wohnungen
-  zählen nicht als offen; bereits erledigte Wohnungen bleiben auch nach dem Überspringen als
-  erledigt gezählt.
+  sortieren. Optional können „Nicht geöffnet“-Besuche bei den Eingangszählern als erledigt zählen;
+  die Einstellung blendet keine Eingänge aus. Dauerhaft übersprungene Wohnungen haben Vorrang,
+  und „Komme wieder“ bleibt offen.
 - **Optische Code-Abfrage**: Beim Laden der Seite mit `04122026` bestätigen.
   Kein Zugriffsschutz und keine Verschlüsselung; der Code ist im öffentlichen Quelltext sichtbar.
 - **Lokale Rollen**: Über „Admin Access“ kann mit dem Zugangscode der Startseite ein lokaler
@@ -51,6 +51,9 @@ keine Laufzeit-Abhängigkeiten**. Alle Daten bleiben auf dem Gerät.
   und ausklappen. Wohnungsnummern können individuell geändert werden; ein leeres Feld stellt
   die ursprüngliche Nummer wieder her.
   „Nicht geöffnet“ bleibt offen; das letzte Ergebnis wird als Hinweis angezeigt.
+  Das Outcome des Vorjahres lässt sich in der Wohnungsansicht optional einblenden; maßgeblich ist
+  das lokale Besuchsdatum. Angezeigt wird der neueste tatsächliche Besuch des Vorjahres, ohne daraus
+  eine Prognose abzuleiten; wenn keine passenden Ergebnisse vorliegen, weist die Ansicht darauf hin.
 - **Gamification**: Ziel- und Vorjahresbetrag pro Gebiet (ohne Ziel zählt der Vorjahresbetrag).
   Ist-Betrag je Sammelgang = manuell erfasster Betrag oder automatisch die Summe der Einzelbeträge.
   Fortschritt in Prozent, Restbetrag, Überschuss und Erfolgszustand („Ziel erreicht“). Die Übersicht
@@ -59,9 +62,15 @@ keine Laufzeit-Abhängigkeiten**. Alle Daten bleiben auf dem Gerät.
   übersprungene Wohnungen zählen dabei nicht gleichzeitig als erledigt.
 - **Übersichten**: Gebiete, Eingang (Wohnungen je Etage mit Status), Sammelgang, Wohnungshistorie,
   Gesamthistorie.
+- **Notizsuche**: Wohnungsnotizen lokal durchsuchen und Treffer direkt in der Wohnungsansicht öffnen.
+  Wohnungsnummern lassen sich sowohl im Sammelgang als auch beim Bearbeiten eines Eingangs anpassen;
+  IDs und Historien bleiben dabei erhalten.
 - **Daten**: Speicherung in IndexedDB (Fallback Local Storage). Export als JSON-Sicherung und
   CSV (Besuche, Sammelgänge, Gebiete & Eingänge). Wiederherstellung aus JSON, Import von
   Gebieten/Eingängen aus CSV (`Gebiet; Eingang; Adresse; Stockwerke; Wohnungen je Stockwerk`).
+  Admins können das Jahresergebnis als CSV exportieren: eine Zeile pro Besuch nach Besuchsdatum
+  im aktuellen Kalenderjahr, inklusive Wohnungs- und Sammelgangkontext; nie besuchte Wohnungen
+  sind nicht enthalten. Ein manuell erfasster Sammelgangbetrag wird je Besuchszeile wiederholt.
 - **PWA**: Web-App-Manifest, Service Worker mit Offline-Cache, installierbar auf dem Homescreen.
 - **Darstellung**: Im Seitenkopf zwischen System, Hell und Dunkel wählen.
   Die Auswahl bleibt auf dem Gerät gespeichert; ohne eigene Auswahl gilt die Geräteeinstellung.

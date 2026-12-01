@@ -10,11 +10,27 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   let area, entrance, session;
   ({ state, area } = M.addArea(state, { name: 'Testgebiet' }));
   ({ state, entrance } = M.addEntrance(state, area.id, { name: 'Testhaus', floors: 4, apartmentsPerFloor: 2 }));
-  ({ state, session } = M.startSession(state, area.id, new Date(2026, 10, 24, 10, 52)));
+  const aptId = entrance.apartments[0].id;
+  const previousYear = new Date().getFullYear() - 1;
+  let previousSession;
+  ({ state, session: previousSession } = M.startSession(state, area.id, new Date(previousYear, 10, 24, 10, 52)));
+  state = M.recordVisit(state, previousSession.id, {
+    entranceId: entrance.id, apartmentId: aptId, opened: false,
+  }, new Date(previousYear, 10, 24, 11, 0));
+  const donationAptId = entrance.apartments[1].id;
+  const noAmountAptId = entrance.apartments[2].id;
+  state = M.recordVisit(state, previousSession.id, {
+    entranceId: entrance.id, apartmentId: donationAptId, opened: true, moneyReceived: true, amount: 10,
+  }, new Date(previousYear, 10, 24, 11, 5));
+  state = M.recordVisit(state, previousSession.id, {
+    entranceId: entrance.id, apartmentId: noAmountAptId, opened: true, moneyReceived: true, amount: null,
+  }, new Date(previousYear, 10, 24, 11, 10));
+  state = M.endSession(state, previousSession.id, new Date(previousYear, 10, 24, 11, 30));
+  ({ state, session } = M.startSession(state, area.id, new Date(previousYear + 1, 10, 24, 10, 52)));
   let sortArea, sortSession;
   ({ state, area: sortArea } = M.addArea(state, { name: 'Sortiergebiet' }));
   const sortEntrances = {};
-  for (const [name, count] of [['Alpha', 1], ['Beta', 2], ['Delta', 1], ['Zulu', 2]]) {
+  for (const [name, count] of [['Alpha', 1], ['Beta', 2], ['Delta', 1], ['Zulu', 2], ['Echo', 1]]) {
     let item;
     ({ state, entrance: item } = M.addEntrance(state, sortArea.id, { name, address: name === 'Beta' ? 'Weg <1>' : '', floors: 1, apartmentsPerFloor: count }));
     sortEntrances[name] = item;
@@ -23,14 +39,17 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   state = M.recordVisit(state, sortSession.id, { entranceId: sortEntrances.Beta.id, apartmentId: sortEntrances.Beta.apartments[0].id, opened: true, moneyReceived: true, amount: 5 });
   for (const apt of sortEntrances.Beta.apartments) state = M.updateApartmentSkip(state, sortArea.id, sortEntrances.Beta.id, apt.id, true, '');
   state = M.updateApartmentSkip(state, sortArea.id, sortEntrances.Delta.id, sortEntrances.Delta.apartments[0].id, true, '');
+  state = M.recordVisit(state, sortSession.id, {
+    entranceId: sortEntrances.Echo.id, apartmentId: sortEntrances.Echo.apartments[0].id, opened: false,
+  });
   state = M.endSession(state, sortSession.id, new Date(2026, 10, 24, 10, 0));
   let numericArea;
   ({ state, area: numericArea } = M.addArea(state, { name: 'Nummern' }));
   for (const name of ['17b', '19', '15b', '100', '17', '2', '15a', '17c', '15', '17a']) {
     ({ state } = M.addEntrance(state, numericArea.id, { name, floors: 1, apartmentsPerFloor: 1 }));
   }
-  const aptId = entrance.apartments[0].id;
   const saved = new Map([['sammelgebiet-state', JSON.stringify(state)]]);
+  saved.set('hideCompletedEntrances', '1');
   const listeners = new Map();
   const windowListeners = new Map();
   const main = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
@@ -114,27 +133,74 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   assert.equal(nav.hidden, false);
   assert.match(main.innerHTML, /Testhaus/);
   assert.match(main.innerHTML, /data-action="toggle-done" checked/);
+  assert.match(main.innerHTML, /data-action="toggle-prior-year-outcome" >/);
+  assert.doesNotMatch(main.innerHTML, new RegExp(`Vorjahr \\(${previousYear}\\)`));
   assert.match(main.innerHTML, /class="floor session-floor" data-floor="0" open><summary><h3>EG<\/h3>/);
   assert.match(main.innerHTML, /class="btn small unselected" aria-pressed="false"[^>]*>Geöffnet/);
   assert.match(main.innerHTML, /class="btn small note-save">Notiz speichern/);
+  listeners.get('change')({
+    target: { matches: (selector) => selector === '[data-action="toggle-prior-year-outcome"]', checked: true },
+  });
+  assert.equal(saved.get('showPreviousYearOutcome'), '1');
+  assert.match(main.innerHTML, new RegExp(`Vorjahr \\(${previousYear}\\): <span class="badge warn">nicht geöffnet`));
+  assert.match(main.innerHTML, /3 Wohnungen mit Vorjahres-Outcome gefunden\./);
+  assert.match(main.innerHTML, new RegExp(`id="apt-${donationAptId}"[\\s\\S]*?class="prev-year">Vorjahr \\(${previousYear}\\): <span class="badge success">💶 10,00`));
+  assert.match(main.innerHTML, new RegExp(`id="apt-${noAmountAptId}"[\\s\\S]*?class="prev-year">Vorjahr \\(${previousYear}\\): <span class="badge success">💶 Spende`));
+  assert.match(main.innerHTML, /Zuletzt \(/, 'the current last-visit hint remains visible');
+  listeners.get('change')({
+    target: { matches: (selector) => selector === '[data-action="toggle-prior-year-outcome"]', checked: false },
+  });
+  assert.equal(saved.get('showPreviousYearOutcome'), '0');
+  assert.doesNotMatch(main.innerHTML, new RegExp(`Vorjahr \\(${previousYear}\\)`));
+  assert.match(main.innerHTML, /Zuletzt \(/, 'hiding prior-year outcomes does not hide the current last-visit hint');
+  navigate(`#/session/${sortSession.id}/entrance/${sortEntrances.Alpha.id}`);
+  listeners.get('change')({
+    target: { matches: (selector) => selector === '[data-action="toggle-prior-year-outcome"]', checked: true },
+  });
+  assert.match(main.innerHTML, new RegExp(`Für diesen Eingang wurden keine Outcomes aus ${previousYear} gefunden\\.`));
+  assert.doesNotMatch(main.innerHTML, /class="prev-year"/);
+  listeners.get('change')({
+    target: { matches: (selector) => selector === '[data-action="toggle-prior-year-outcome"]', checked: false },
+  });
+  navigate(`#/session/${session.id}/entrance/${entrance.id}`);
   listeners.get('toggle')({ target: { matches: (selector) => selector === 'details.session-floor', dataset: { floor: '0' }, open: false } });
   listeners.get('change')({ target: { matches: (selector) => selector === '[data-action="toggle-done"]', checked: false } });
   assert.match(main.innerHTML, /class="floor session-floor" data-floor="0" ><summary>/);
   await submit({ form: 'apartment-number', area: area.id, entrance: entrance.id, apt: aptId }, { number: '  12<A>  ' });
   assert.match(main.innerHTML, /<strong>Whg\. 12&lt;A&gt;<\/strong>/);
   assert.equal((await (await createStorage()).load()).areas[0].entrances[0].apartments[0].customNumber, '12<A>');
+  navigate(`#/area/${area.id}/entrance/${entrance.id}/edit`);
+  assert.match(main.innerHTML, new RegExp(`name="apartmentNumber-${aptId}" value="12&lt;A&gt;"`));
+  assert.match(main.innerHTML, /Wohnungsnummern ändern \(8\)/);
+  navigate(`#/session/${session.id}/entrance/${entrance.id}`);
   await submit({ form: 'apartment-number', area: area.id, entrance: entrance.id, apt: aptId }, { number: '' });
   assert.match(main.innerHTML, /<strong>Whg\. 1<\/strong>/);
+  navigate(`#/area/${area.id}/entrance/${entrance.id}/edit`);
+  assert.match(main.innerHTML, /Wohnungsnummern ändern \(8\)/);
+  await submit({ form: 'entrance', area: area.id, id: entrance.id }, {
+    name: entrance.name, address: entrance.address, floors: String(entrance.floors), apartmentsPerFloor: '2',
+    [`apartmentNumber-${aptId}`]: '  7B  ',
+  });
+  let entranceSaved = await (await createStorage()).load();
+  assert.equal(M.findEntrance(entranceSaved, area.id, entrance.id).apartments[0].id, aptId);
+  assert.equal(M.apartmentNumber(M.findEntrance(entranceSaved, area.id, entrance.id).apartments[0]), '7B');
+  navigate(`#/area/${area.id}/entrance/${entrance.id}/edit`);
+  await submit({ form: 'entrance', area: area.id, id: entrance.id }, {
+    name: entrance.name, address: entrance.address, floors: String(entrance.floors), apartmentsPerFloor: '2',
+    [`apartmentNumber-${aptId}`]: '',
+  });
+  entranceSaved = await (await createStorage()).load();
+  assert.equal(M.apartmentNumber(M.findEntrance(entranceSaved, area.id, entrance.id).apartments[0]), '1');
   assert.match(nav.innerHTML, /data-action="open-admin"[^>]*><span>⚙<\/span>Admin Access<\/button>/);
   navigate('#/');
   assert.match(main.innerHTML, /Gesamtfortschritt/);
   assert.match(main.innerHTML, /Wohnungen im Überblick/);
-  assert.match(main.innerHTML, /Offen: <strong>21<\/strong>/);
-  assert.match(main.innerHTML, /Nochmal besuchen: <strong>0<\/strong>/);
-  assert.match(main.innerHTML, /Erledigt: <strong>0<\/strong>/);
+  assert.match(main.innerHTML, /Offen: <strong>18<\/strong>/);
+  assert.match(main.innerHTML, /Nochmal besuchen: <strong>2<\/strong>/);
+  assert.match(main.innerHTML, /Erledigt: <strong>2<\/strong>/);
   assert.match(main.innerHTML, /Übersprungen: <strong>3<\/strong>/);
   assert.match(main.innerHTML, /<p class="hint">Erledigt sind Wohnungen die entweder gespendet oder die Spende abgelehnt haben<\/p>/);
-  assert.match(main.innerHTML, /apartment-chart-open" style="width:87\.5%"/);
+  assert.match(main.innerHTML, /apartment-chart-open" style="width:72%"/);
   const chart = main.innerHTML.match(/<div class="apartment-chart"[\s\S]*?<\/div>/)[0];
   assert.deepEqual([...chart.matchAll(/class="apartment-chart-(\w+)"/g)].map((match) => match[1]), ['done', 'revisit', 'open', 'skipped']);
   const legend = main.innerHTML.match(/<ul class="apartment-legend">[\s\S]*?<\/ul>/)[0];
@@ -154,12 +220,22 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   const persisted = await (await createStorage()).load();
   assert.equal(M.apartmentStatus(persisted, area.id, aptId, session.id).current.opened, false);
   navigate('#/');
-  assert.match(main.innerHTML, /Offen: <strong>20<\/strong>/);
-  assert.match(main.innerHTML, /Nochmal besuchen: <strong>1<\/strong>/);
+  assert.match(main.innerHTML, /Offen: <strong>18<\/strong>/);
+  assert.match(main.innerHTML, /Nochmal besuchen: <strong>2<\/strong>/);
   navigate(`#/session/${session.id}/entrance/${entrance.id}`);
   await submit({ form: 'apartment-note', area: area.id, entrance: entrance.id, apt: aptId }, { note: 'Hof; <Tür>\nAbends' });
   assert.match(main.innerHTML, /Hof; &lt;Tür&gt;\nAbends/);
   assert.equal((await (await createStorage()).load()).areas[0].entrances[0].apartments[0].note, 'Hof; <Tür>\nAbends');
+  navigate('#/data');
+  assert.match(main.innerHTML, /Wohnungsnotizen durchsuchen/);
+  navigate('#/notes');
+  assert.match(main.innerHTML, /Suchbegriff in gespeicherten Notizen/);
+  await submit({ form: 'note-search' }, { query: '<Tür>' });
+  navigate(location.hash);
+  assert.match(main.innerHTML, /Testgebiet · Testhaus · EG · Whg\. 1/);
+  assert.match(main.innerHTML, /Hof; &lt;Tür&gt;\nAbends/);
+  assert.match(main.innerHTML, new RegExp(`href="#/area/${area.id}/entrance/${entrance.id}/apt/${encodeURIComponent(aptId)}"`));
+  navigate(`#/session/${session.id}/entrance/${entrance.id}`);
   const exactNote = 'x'.repeat(49) + '😀';
   await submit({ form: 'apartment-note', area: area.id, entrance: entrance.id, apt: aptId }, { note: exactNote });
   navigate(`#/area/${area.id}/entrance/${entrance.id}`);
@@ -179,15 +255,16 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   await click({ action: 'money', apt: aptId, value: '0' });
   assert.match(main.innerHTML, /data-value="come-back">Komme wieder/);
   await click({ action: 'reason', apt: aptId, value: M.REASONS.COME_BACK });
-  assert.equal((await (await createStorage()).load()).sessions[0].visits.find((v) => v.apartmentId === aptId).reason, M.REASONS.COME_BACK);
+  assert.equal(M.findSession(await (await createStorage()).load(), session.id).visits.find((v) => v.apartmentId === aptId).reason, M.REASONS.COME_BACK);
   assert.match(main.innerHTML, new RegExp(`id="apt-${aptId}"`), 'come-back stays visible with finished apartments hidden');
   navigate('#/');
-  assert.match(main.innerHTML, /Nochmal besuchen: <strong>1<\/strong>/);
+  assert.match(main.innerHTML, /Nochmal besuchen: <strong>2<\/strong>/);
   navigate(`#/area/${area.id}`);
-  assert.match(main.innerHTML, /8 Whg\. · 8 offen<br>0 erledigt · 0 übersprungen/);
-  listeners.get('change')({ target: { matches: (selector) => selector === '[data-action="hide-completed-entrances"]', checked: true } });
+  assert.match(main.innerHTML, /8 Whg\. · 6 offen<br>2 erledigt · 0 übersprungen/);
+  listeners.get('change')({ target: { matches: (selector) => selector === '[data-action="count-not-opened-as-done"]', checked: true } });
   assert.match(main.innerHTML, /Testhaus/, 'an entrance with a come-back apartment remains visible');
-  listeners.get('change')({ target: { matches: (selector) => selector === '[data-action="hide-completed-entrances"]', checked: false } });
+  assert.match(main.innerHTML, /8 Whg\. · 6 offen<br>2 erledigt · 0 übersprungen/, 'come-back remains open when non-opened visits count as done');
+  listeners.get('change')({ target: { matches: (selector) => selector === '[data-action="count-not-opened-as-done"]', checked: false } });
   navigate(`#/session/${session.id}/entrance/${entrance.id}`);
   await click({ action: 'opened', apt: aptId, value: '1' });
   await click({ action: 'money', apt: aptId, value: '0' });
@@ -214,7 +291,7 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   await click({ action: 'money', apt: entrance.apartments[1].id, value: '1' });
   await submit({ form: 'amount', apt: entrance.apartments[1].id }, { amount: '12,50' });
   navigate('#/history');
-  assert.match(main.innerHTML, /2 Sammelgänge<\/span>/);
+  assert.match(main.innerHTML, /3 Sammelgänge<\/span>/);
   assert.match(main.innerHTML, /<span class="history-amount">12,50/);
   assert.match(main.innerHTML, /Testgebiet · 24\.11\.2026, 10:52–…/);
   assert.match(main.innerHTML, /<span class="badge running-badge">läuft<\/span>/);
@@ -232,41 +309,49 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   await submit({ form: 'apartment-skip', area: area.id, entrance: entrance.id, apt: aptId }, { alwaysSkip: 'on', skipReason: 'Kein Interesse' });
   assert.match(main.innerHTML, /Diese Wohnung wird in Sammelgängen übersprungen/);
   assert.match(main.innerHTML, /Kein Interesse/);
-  assert.equal((await (await createStorage()).load()).sessions[0].visits.length, 2);
+  assert.equal(M.findSession(await (await createStorage()).load(), session.id).visits.length, 2);
   await submit({ form: 'apartment-skip', area: area.id, entrance: entrance.id, apt: aptId }, { skipReason: 'Kein Interesse' });
   assert.doesNotMatch(main.innerHTML, /Diese Wohnung wird in Sammelgängen übersprungen/);
 
   navigate(`#/area/${sortArea.id}`);
-  const order = () => [...main.innerHTML.matchAll(/<strong>(Alpha|Beta|Delta|Zulu)<\/strong>/g)].map((match) => match[1]);
+  const order = () => [...main.innerHTML.matchAll(/<strong>(Alpha|Beta|Delta|Echo|Zulu)<\/strong>/g)].map((match) => match[1]);
   const change = async (action, properties) => {
     await listeners.get('change')({ target: { ...properties, matches: (selector) => selector === `[data-action="${action}"]` } });
     await settle();
   };
-  assert.deepEqual(order(), ['Zulu', 'Alpha', 'Beta', 'Delta']);
-  assert.match(main.innerHTML, /Weg &lt;1&gt;<br>2 Whg\. · 0 offen<br>1 erledigt · 2 übersprungen/);
+  assert.deepEqual(order(), ['Zulu', 'Alpha', 'Echo', 'Beta', 'Delta']);
+  assert.match(main.innerHTML, /count-not-opened-as-done" >Nicht geöffnete Wohnungen als erledigt zählen/);
+  assert.doesNotMatch(main.innerHTML, /count-not-opened-as-done" checked/);
+  assert.equal(saved.get('hideCompletedEntrances'), '1', 'legacy hide preference does not enable the new option');
+  assert.match(main.innerHTML, /Weg &lt;1&gt;<br>2 Whg\. · 0 offen<br>0 erledigt · 2 übersprungen/);
   assert.match(main.innerHTML, /1 Whg\. · 0 offen<br>0 erledigt · 1 übersprungen/);
+  assert.match(main.innerHTML, /1 Whg\. · 1 offen<br>0 erledigt · 0 übersprungen/);
   assert.doesNotMatch(main.innerHTML, /1 Etagen ·/);
   await change('entrance-sort', { value: 'name-asc' });
-  assert.deepEqual(order(), ['Alpha', 'Beta', 'Delta', 'Zulu']);
-  await change('hide-completed-entrances', { checked: true });
-  assert.deepEqual(order(), ['Alpha', 'Zulu']);
+  assert.deepEqual(order(), ['Alpha', 'Beta', 'Delta', 'Echo', 'Zulu']);
+  await change('count-not-opened-as-done', { checked: true });
+  assert.deepEqual(order(), ['Alpha', 'Beta', 'Delta', 'Echo', 'Zulu']);
+  assert.match(main.innerHTML, /Echo<\/strong><br>\s*<small>1 Whg\. · 0 offen<br>1 erledigt · 0 übersprungen/);
+  assert.match(main.innerHTML, /Beta<\/strong>/, 'completed and skipped entrances remain visible');
+  assert.equal(saved.get('countNotOpenedAsDone'), '1');
   navigate(`#/area/${numericArea.id}`);
   assert.match(main.innerHTML, /Eingangsname \(A–Z\)/);
   const numericOrder = [...main.innerHTML.matchAll(/<strong>(2|15|15a|15b|17|17a|17b|17c|19|100)<\/strong>/g)].map((match) => match[1]);
   assert.deepEqual(numericOrder, ['2', '15', '15a', '15b', '17', '17a', '17b', '17c', '19', '100']);
   navigate(`#/area/${sortArea.id}`);
   await change('entrance-sort', { value: 'open' });
-  assert.deepEqual(order(), ['Zulu', 'Alpha']);
-  await change('hide-completed-entrances', { checked: false });
-  assert.deepEqual(order(), ['Zulu', 'Alpha', 'Beta', 'Delta']);
+  assert.deepEqual(order(), ['Zulu', 'Alpha', 'Beta', 'Delta', 'Echo']);
+  await change('count-not-opened-as-done', { checked: false });
+  assert.deepEqual(order(), ['Zulu', 'Alpha', 'Echo', 'Beta', 'Delta']);
   assert.equal(saved.get('entranceSort'), 'open');
-  assert.equal(saved.get('hideCompletedEntrances'), '0');
+  assert.equal(saved.get('countNotOpenedAsDone'), '0');
+  assert.equal(saved.get('hideCompletedEntrances'), '1', 'the old preference is left untouched');
   saved.set('entranceSort', 'name-desc');
   await import('../src/app.js?old-sort-preference');
   await settle();
   await submit({ form: 'access' }, { code: '04122026' });
   assert.match(main.innerHTML, /value="name-asc" selected>Eingangsname \(A–Z\)/);
-  assert.deepEqual(order(), ['Alpha', 'Beta', 'Delta', 'Zulu']);
+  assert.deepEqual(order(), ['Alpha', 'Beta', 'Delta', 'Echo', 'Zulu']);
 
   let latest = await (await createStorage()).load();
   const numericEntrance = M.findArea(latest, numericArea.id).entrances[0];
@@ -279,6 +364,6 @@ test('optical code gate, persisted status and apartment note interactions', asyn
   await import('../src/app.js?comeback-filter');
   await settle();
   await submit({ form: 'access' }, { code: '04122026' });
-  await change('hide-completed-entrances', { checked: true });
+  await change('count-not-opened-as-done', { checked: true });
   assert.match(main.innerHTML, /1 Whg\. · 1 offen<br>0 erledigt · 0 übersprungen/);
 });

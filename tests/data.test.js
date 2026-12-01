@@ -83,18 +83,20 @@ test('skip settings survive JSON backups and entrance edits; older apartments re
   assert.throws(() => D.importJson(D.exportJson(invalid)), /ungültige Überspringen-Einstellung/);
 });
 
-test('custom apartment numbers and come-back reasons survive backups, edits and CSV export', () => {
+test('a session-updated apartment number survives backups, entrance edits and CSV export', () => {
   let { s, area, entrance, session } = sample();
   const aptId = entrance.apartments[0].id;
   s = M.updateApartmentNote(s, area.id, entrance.id, aptId, 'Notiz');
-  s = M.updateApartmentNumber(s, area.id, entrance.id, aptId, '  12<A>  ');
   s = M.recordVisit(s, session.id, { entranceId: entrance.id, apartmentId: aptId, opened: true, moneyReceived: false, reason: M.REASONS.COME_BACK });
+  s = M.updateApartmentNumber(s, area.id, entrance.id, aptId, '  12<A>  ');
+  const visitsBeforeBackup = M.apartmentHistory(s, area.id, aptId);
   s = D.importJson(D.exportJson(s));
   s = M.updateEntrance(s, area.id, entrance.id, { floors: 2, apartmentsPerFloor: '1,2' });
   const apt = M.findEntrance(s, area.id, entrance.id).apartments[0];
   assert.equal(apt.id, aptId);
   assert.equal(apt.note, 'Notiz');
   assert.equal(M.apartmentNumber(apt), '12<A>');
+  assert.deepEqual(M.apartmentHistory(s, area.id, aptId), visitsBeforeBackup);
   assert.equal(s.sessions[0].visits.find((v) => v.apartmentId === aptId).reason, M.REASONS.COME_BACK);
   assert.equal(M.sessionStats(s.sessions[0]).comeBack, 1);
   assert.equal(M.apartmentStatus(s, area.id, aptId).done, false);
@@ -129,6 +131,65 @@ test('visits and sessions CSV export', () => {
   const sessions = D.parseCsv(D.exportSessionsCsv(s));
   assert.equal(sessions.length, 2);
   assert.equal(sessions[1][9], '7,5');
+});
+
+test('current-year results CSV includes complete visit context and filters by visit date', () => {
+  let state = M.emptyState();
+  let area;
+  let entrance;
+  let session;
+  ({ state, area } = M.addArea(state, { name: 'Gebiet Öst; "Alt"' }));
+  ({ state, entrance } = M.addEntrance(state, area.id, { name: 'Haus, Nord', address: 'Weg 1', floors: 1, apartmentsPerFloor: 2 }));
+  const [beforeYear, currentVisit] = entrance.apartments;
+  const priorYearTime = new Date(2025, 11, 31, 23, 59);
+  const currentYearTime = new Date(2026, 0, 1, 0, 1);
+  ({ state, session } = M.startSession(state, area.id, new Date(2025, 11, 31, 23, 30)));
+  state = M.recordVisit(state, session.id, {
+    entranceId: entrance.id, apartmentId: beforeYear.id, opened: true, moneyReceived: true, amount: 3,
+  }, priorYearTime);
+  state = M.recordVisit(state, session.id, {
+    entranceId: entrance.id, apartmentId: currentVisit.id, opened: true, moneyReceived: true, amount: 7.5,
+  }, currentYearTime);
+  state = M.endSession(state, session.id, new Date(2026, 0, 1, 0, 30));
+  state = M.updateSessionNote(state, session.id, 'Sammelgang "Nord"\nNachtrag');
+  state = M.setSessionAmount(state, session.id, 22.5);
+  state = M.updateApartmentNote(state, area.id, entrance.id, currentVisit.id, 'Bitte klingeln; "Tür"\nGrüße 🙂');
+  state = M.updateApartmentNumber(state, area.id, entrance.id, currentVisit.id, '72, "A"');
+  ({ state, session } = M.startSession(state, area.id, new Date(2026, 10, 1, 10, 0)));
+  state = M.recordVisit(state, session.id, {
+    entranceId: entrance.id,
+    apartmentId: currentVisit.id,
+    opened: true,
+    moneyReceived: false,
+    reason: M.REASONS.COME_BACK,
+  }, new Date(2026, 10, 1, 10, 10));
+  state = M.updateApartmentSkip(state, area.id, entrance.id, currentVisit.id, true, 'Später; nochmal');
+
+  const csv = D.exportCurrentYearResultsCsv(state, 2026);
+  const rows = D.parseCsv(csv);
+  const columns = rows[0];
+  assert.equal(rows.length, 3, 'only the two visits with 2026 timestamps are exported');
+  assert.ok(csv.includes('Gebiet Öst'), 'CSV keeps Unicode text intact');
+  const janVisit = rows.find((row) => row[columns.indexOf('Betrag')] === '7,5');
+  assert.ok(janVisit);
+  assert.equal(janVisit[columns.indexOf('Wohnung')], '72, "A"');
+  assert.equal(janVisit[columns.indexOf('Überschriebene Wohnungsnummer')], '72, "A"');
+  assert.equal(janVisit[columns.indexOf('Betrag')], '7,5');
+  assert.equal(janVisit[columns.indexOf('Wohnungsnotiz')], 'Bitte klingeln; "Tür"\nGrüße 🙂');
+  assert.equal(janVisit[columns.indexOf('Sammelgang Start')], new Date(2025, 11, 31, 23, 30).toISOString());
+  assert.equal(janVisit[columns.indexOf('Sammelgang Ende')], new Date(2026, 0, 1, 0, 30).toISOString());
+  assert.equal(janVisit[columns.indexOf('Sammelgang manuell erfasster Ist-Betrag')], '22,5');
+  assert.equal(janVisit[columns.indexOf('Sammelgangnotiz')], 'Sammelgang "Nord"\nNachtrag');
+  const novemberVisit = rows.find((row) => row[columns.indexOf('Grund')] === 'Komme wieder');
+  assert.ok(novemberVisit);
+  assert.equal(novemberVisit[columns.indexOf('Geöffnet')], 'ja');
+  assert.equal(novemberVisit[columns.indexOf('Geld erhalten')], 'nein');
+  assert.equal(novemberVisit[columns.indexOf('Grund')], 'Komme wieder');
+  assert.equal(novemberVisit[columns.indexOf('Immer überspringen')], 'ja');
+  assert.equal(novemberVisit[columns.indexOf('Überspringen-Grund')], 'Später; nochmal');
+  assert.equal(D.parseCsv(D.exportCurrentYearResultsCsv(state, 2025)).length, 2, 'the prior year includes only the December visit');
+  assert.equal(D.parseCsv(D.exportCurrentYearResultsCsv(state, 2027)).length, 1, 'future years remain excluded');
+  assert.throws(() => D.exportCurrentYearResultsCsv(state, '2026'), /Ungültiges Kalenderjahr/);
 });
 
 test('setup CSV export can be re-imported', () => {

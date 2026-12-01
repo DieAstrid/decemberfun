@@ -34,8 +34,9 @@ let userEmail = '';
 const drafts = new Map(); // apartmentId -> partial visit being entered
 const collapsedFloors = new Set();
 let showDone = localStorage.getItem('showDone') !== '0';
+let showPreviousYearOutcome = localStorage.getItem('showPreviousYearOutcome') === '1';
 let entranceSort = ['name-asc', 'name-desc'].includes(localStorage.getItem('entranceSort')) ? 'name-asc' : 'open';
-let hideCompletedEntrances = localStorage.getItem('hideCompletedEntrances') === '1';
+let countNotOpenedAsDone = localStorage.getItem('countNotOpenedAsDone') === '1';
 const ADMIN_KEY = 'sammelgebiet-admin';
 const ACCESS_CODE = '04122026';
 
@@ -134,6 +135,14 @@ function visitBadge(v) {
   return `<span class="badge ${v.reason === M.REASONS.NO_WILL ? 'danger' : 'warn'}">${esc(M.REASON_LABELS[v.reason])}</span>`;
 }
 
+function previousYearVisitBadge(v) {
+  if (v.moneyReceived) {
+    const amount = v.amount === null || v.amount === undefined ? 'Spende' : money(v.amount);
+    return `<span class="badge success">💶 ${amount}</span>`;
+  }
+  return visitBadge(v);
+}
+
 function header(title, back) {
   const theme = document.documentElement.dataset.theme ?? 'system';
   const modes = [
@@ -215,6 +224,11 @@ function viewAdminHome() {
   </div>
   ${state.areas.length ? '' : '<p class="empty">Noch keine Gebiete angelegt.</p>'}
   <a class="btn primary block" href="#/area/new">＋ Gebiet anlegen</a>
+  <section class="card">
+    <h2>Jahresergebnis</h2>
+    <button class="btn block" data-action="export-current-year-results">Sammelergebnisse aktuelles Jahr exportieren</button>
+    <p class="hint">Eine Zeile pro Besuch mit Besuchsdatum im Kalenderjahr ${new Date().getFullYear()}. Enthält zugehörige Sammelgangzeiten, Wohnungsdaten, Ergebnisse und Notizen; manuelle Sammelgangbeträge werden je Besuchszeile wiederholt. Nie besuchte Wohnungen werden nicht exportiert.</p>
+  </section>
   <section class="card">
     <h2>Gebiete & Eingänge übertragen</h2>
     <button class="btn block" data-action="export-setup">CSV exportieren</button>
@@ -387,8 +401,10 @@ function viewArea(areaId) {
   if (!a) return notFound();
   const running = M.activeSession(state, a.id);
   const sessions = M.sessionsOfArea(state, a.id).reverse();
-  const entrances = a.entrances.map((entrance) => ({ entrance, stats: M.entranceCollectionStats(state, a.id, entrance.id) }))
-    .filter(({ stats }) => !hideCompletedEntrances || stats.open > 0)
+  const entrances = a.entrances.map((entrance) => ({
+    entrance,
+    stats: M.entranceCollectionStats(state, a.id, entrance.id, { countNotOpenedAsDone }),
+  }))
     .sort((left, right) => entranceSort === 'name-asc'
       ? left.entrance.name.localeCompare(right.entrance.name, 'de', { numeric: true, sensitivity: 'base' })
       : right.stats.open - left.stats.open || left.entrance.name.localeCompare(right.entrance.name, 'de'));
@@ -410,9 +426,8 @@ function viewArea(areaId) {
           <option value="name-asc" ${entranceSort === 'name-asc' ? 'selected' : ''}>Eingangsname (A–Z)</option>
         </select>
       </label>
-      <label class="toggle"><input type="checkbox" data-action="hide-completed-entrances" ${hideCompletedEntrances ? 'checked' : ''}>Erledigte Eingänge ausblenden</label>
+      <label class="toggle"><input type="checkbox" data-action="count-not-opened-as-done" ${countNotOpenedAsDone ? 'checked' : ''}>Nicht geöffnete Wohnungen als erledigt zählen</label>
     </div>` : ''}
-    ${a.entrances.length && !entrances.length ? '<p class="empty">Alle Eingänge sind ausgeblendet.</p>' : ''}
     <div class="list">
       ${entrances
         .map(({ entrance: e, stats: st }) => {
@@ -453,6 +468,14 @@ function viewEntranceForm(areaId, entranceId) {
   const e = entranceId ? M.findEntrance(state, areaId, entranceId) : null;
   if (!a || (entranceId && !e)) return notFound();
   const perFloor = e ? (new Set(e.apartmentsPerFloor).size === 1 ? String(e.apartmentsPerFloor[0]) : e.apartmentsPerFloor.join(',')) : '3';
+  const apartmentNumbers = e ? `<details class="apartment-number-list">
+    <summary>Wohnungsnummern ändern (${e.apartments.length})</summary>
+    <p class="hint">Leer lassen, um die ursprüngliche Nummer zu verwenden. Die Nummer ändert nicht die Wohnungs-ID oder ihre Historie.</p>
+    ${M.groupByFloor(e.apartments).map((floor) => `<section class="floor"><h3>${floor.label}</h3>
+      ${floor.apartments.map((apt) => `<label>Wohnung ${esc(M.apartmentNumber(apt))}
+        <input name="apartmentNumber-${esc(apt.id)}" value="${esc(apt.customNumber)}" placeholder="${esc(apt.index)}" autocomplete="off"></label>`).join('')}
+    </section>`).join('')}
+  </details>` : '';
   return `
   ${header(e ? 'Eingang bearbeiten' : 'Neuer Eingang', `#/area/${a.id}`)}
   <form class="card form" data-form="entrance" data-area="${a.id}" data-id="${e?.id ?? ''}">
@@ -462,10 +485,30 @@ function viewEntranceForm(areaId, entranceId) {
     <label>Wohnungen je Stockwerk<input name="apartmentsPerFloor" required value="${esc(perFloor)}" placeholder="z. B. 2 oder 1,2,2,2"></label>
     <p class="hint">Eine Zahl für alle Etagen oder eine Liste (EG zuerst), z. B. „1,2,2,2“.</p>
     <div id="apt-preview" class="preview"></div>
+    ${apartmentNumbers}
     <button class="btn primary block">Speichern</button>
   </form>
   ${e ? `<p class="hint">Beim Ändern bleiben Besuche bestehender Wohnungen erhalten; entfernte Wohnungen verlieren ihre Historie.</p>
   <button class="btn danger block" data-action="delete-entrance" data-area="${a.id}" data-id="${e.id}">Eingang löschen</button>` : ''}`;
+}
+
+function viewNoteSearch(query = '') {
+  const results = M.searchApartmentNotes(state, query);
+  return `${header('Wohnungsnotizen durchsuchen', '#/data')}
+    <form class="card form" data-form="note-search">
+      <label for="note-query">Suchbegriff in gespeicherten Notizen</label>
+      <input id="note-query" name="query" type="search" value="${esc(query)}" autocomplete="off">
+      <button class="btn primary block">Notizen durchsuchen</button>
+    </form>
+    ${query.trim()
+      ? results.length
+        ? `<p class="hint">${results.length} ${results.length === 1 ? 'Treffer' : 'Treffer'}</p>
+          <div class="list">${results.map(({ area, entrance, apartment, note }) => `<a class="card" href="#/area/${encodeURIComponent(area.id)}/entrance/${encodeURIComponent(entrance.id)}/apt/${encodeURIComponent(apartment.id)}">
+            <strong>${esc(area.name)} · ${esc(entrance.name)} · ${M.floorLabel(apartment.floor)} · Whg. ${esc(M.apartmentNumber(apartment))}</strong>
+            <p class="apt-note">${esc(note)}</p>
+          </a>`).join('')}</div>`
+        : '<p class="empty">Keine passenden Wohnungsnotizen gefunden.</p>'
+      : '<p class="hint">Suche durchsucht nur die auf diesem Gerät gespeicherten Wohnungsnotizen.</p>'}`;
 }
 
 function updateEntrancePreview(form) {
@@ -604,6 +647,7 @@ function aptRecorder(s, apt, entranceId) {
   const cur = apt.status.current;
   const draft = drafts.get(apt.id);
   const prev = apt.status.lastVisit;
+  const previousYear = showPreviousYearOutcome ? M.previousYearVisit(state, s.areaId, apt.id) : null;
   const readOnly = Boolean(s.endedAt);
   const id = esc(apt.id);
   const opened = draft ? true : cur?.opened === true;
@@ -640,6 +684,7 @@ function aptRecorder(s, apt, entranceId) {
         <button class="btn small">Nummer speichern</button>
       </form></details>`}
     ${prev ? `<small class="prev">Zuletzt (${dt(prev.at)}): ${visitBadge(prev)}</small>` : ''}
+    ${previousYear ? `<small class="prev-year">Vorjahr (${new Date(previousYear.at).getFullYear()}): ${previousYearVisitBadge(previousYear)} · ${dt(previousYear.at)}</small>` : ''}
     ${controls}
     ${apartmentNoteForm(s.areaId, entranceId, apt, readOnly)}
     ${readOnly ? '' : apartmentSkipForm(s.areaId, entranceId, apt)}
@@ -650,15 +695,31 @@ function viewSessionEntrance(sessionId, entranceId) {
   const s = M.findSession(state, sessionId);
   const e = s && M.findEntrance(state, s.areaId, entranceId);
   if (!e) return notFound();
+  const allApts = M.apartmentsForSession(state, s.id, e.id, { showDone: true });
   const apts = M.apartmentsForSession(state, s.id, e.id, { showDone });
   const skipped = e.apartments.filter((apt) => apt.alwaysSkip && !(s.endedAt && s.visits.some((v) => v.apartmentId === apt.id))).length;
   const hidden = e.apartments.length - skipped - apts.length;
+  const referenceDate = new Date();
+  const previousYear = referenceDate.getFullYear() - 1;
+  const previousYearMatches = showPreviousYearOutcome
+    ? allApts.filter((apt) => M.previousYearVisit(state, s.areaId, apt.id, referenceDate)).length
+    : 0;
+  const visiblePreviousYearMatches = showPreviousYearOutcome
+    ? apts.filter((apt) => M.previousYearVisit(state, s.areaId, apt.id, referenceDate)).length
+    : 0;
   const floors = M.groupByFloor(apts).reverse();
   return `
   ${header(e.name, `#/session/${s.id}`)}
   ${s.endedAt ? '<p class="card warn-box">Dieser Sammelgang ist beendet – nur Ansicht.</p>' : ''}
   <label class="toggle card"><input type="checkbox" data-action="toggle-done" ${showDone ? 'checked' : ''}>
     Bereits abgearbeitete Wohnungen anzeigen ${hidden ? `<small>(${hidden} ausgeblendet)</small>` : ''}</label>
+  <label class="toggle card"><input type="checkbox" data-action="toggle-prior-year-outcome" ${showPreviousYearOutcome ? 'checked' : ''}>
+    Outcome aus ${previousYear} anzeigen</label>
+  ${showPreviousYearOutcome
+    ? `<p class="hint prior-year-hint">${previousYearMatches
+      ? `${previousYearMatches} Wohnungen mit Vorjahres-Outcome gefunden${previousYearMatches > visiblePreviousYearMatches ? ` (${visiblePreviousYearMatches} sichtbar, ${previousYearMatches - visiblePreviousYearMatches} ausgeblendet)` : ''}.`
+      : `Für diesen Eingang wurden keine Outcomes aus ${previousYear} gefunden.`}</p>`
+    : ''}
   ${skipped ? `<p class="hint">${skipped} ${skipped === 1 ? 'Wohnung wird' : 'Wohnungen werden'} immer übersprungen. Die Einstellung ist in der Wohnungsverwaltung änderbar.</p>` : ''}
   ${apts.length ? '' : '<p class="empty">Keine Wohnungen für diesen Sammelgang angezeigt.</p>'}
   ${floors
@@ -681,6 +742,7 @@ function viewData() {
   return `
   ${header('Daten & Sicherung')}
   <p class="hint">Alle Daten liegen nur auf diesem Gerät (${esc(storage.kind)}). Erstelle regelmäßig eine Sicherung.</p>
+  <a class="btn primary block" href="#/notes">Wohnungsnotizen durchsuchen</a>
   <section class="card">
     <h2>Export</h2>
     <button class="btn block" data-action="export-json">JSON-Sicherung herunterladen</button>
@@ -702,7 +764,8 @@ function viewData() {
 // ---------- router ----------
 
 function route() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?', 2);
+  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const [p0, p1, p2, p3, p4, p5] = parts;
   if (accessMode === 'admin') {
     if (!p0) return ['home', viewAdminHome()];
@@ -735,6 +798,7 @@ function route() {
   }
   if (!p0) return ['home', viewHome()];
   if (p0 === 'start-session') return ['home', viewSessionStart()];
+  if (p0 === 'notes') return ['data', viewNoteSearch(new URLSearchParams(query).get('q') ?? '')];
   if (p0 === 'history') return ['history', viewHistory()];
   if (p0 === 'data') return ['data', viewData()];
   if (p0 === 'area') {
@@ -916,6 +980,11 @@ document.addEventListener('click', (ev) => {
     case 'export-visits':
       download('sammelgebiet-besuche.csv', D.exportVisitsCsv(state), 'text/csv;charset=utf-8');
       break;
+    case 'export-current-year-results': {
+      const year = new Date().getFullYear();
+      download(`sammelgebiet-sammelergebnis-${year}.csv`, D.exportCurrentYearResultsCsv(state, year), 'text/csv;charset=utf-8');
+      break;
+    }
     case 'export-apartments':
       download('sammelgebiet-wohnungen.csv', D.exportApartmentsCsv(state), 'text/csv;charset=utf-8');
       break;
@@ -943,15 +1012,15 @@ document.addEventListener('toggle', (ev) => {
 
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
-  if (el.matches('[data-action="entrance-sort"]') || el.matches('[data-action="hide-completed-entrances"]')) {
+  if (el.matches('[data-action="entrance-sort"]') || el.matches('[data-action="count-not-opened-as-done"]')) {
     try {
       if (el.matches('[data-action="entrance-sort"]')) {
         if (!['open', 'name-asc'].includes(el.value)) throw new Error('Ungültige Sortierung.');
         localStorage.setItem('entranceSort', el.value);
         entranceSort = el.value;
       } else {
-        localStorage.setItem('hideCompletedEntrances', el.checked ? '1' : '0');
-        hideCompletedEntrances = el.checked;
+        localStorage.setItem('countNotOpenedAsDone', el.checked ? '1' : '0');
+        countNotOpenedAsDone = el.checked;
       }
       render();
     } catch (err) {
@@ -967,6 +1036,12 @@ document.addEventListener('change', async (ev) => {
   if (el.matches('[data-action="toggle-done"]')) {
     showDone = el.checked;
     localStorage.setItem('showDone', showDone ? '1' : '0');
+    render();
+    return;
+  }
+  if (el.matches('[data-action="toggle-prior-year-outcome"]')) {
+    showPreviousYearOutcome = el.checked;
+    localStorage.setItem('showPreviousYearOutcome', showPreviousYearOutcome ? '1' : '0');
     render();
     return;
   }
@@ -1123,6 +1198,9 @@ document.addEventListener('submit', async (ev) => {
       if (accessMode !== 'legacy' || !accessConfirmed) return;
       act((st) => M.updateApartmentNumber(st, form.dataset.area, form.dataset.entrance, form.dataset.apt, f.number), 'Wohnungsnummer gespeichert');
       break;
+    case 'note-search':
+      go(f.query?.trim() ? `#/notes?q=${encodeURIComponent(f.query.trim())}` : '#/notes');
+      break;
     case 'apartment-note':
       if (accessMode !== 'legacy') return;
       act((st) => M.updateApartmentNote(st, form.dataset.area, form.dataset.entrance, form.dataset.apt, f.note), 'Notiz gespeichert');
@@ -1162,7 +1240,15 @@ document.addEventListener('submit', async (ev) => {
       }
       const input = { ...f, floors: Number(f.floors) };
       try {
-        const next = id ? M.updateEntrance(state, areaId, id, input) : M.addEntrance(state, areaId, input).state;
+        let next = id ? M.updateEntrance(state, areaId, id, input) : M.addEntrance(state, areaId, input).state;
+        if (id) {
+          for (const apt of M.findEntrance(state, areaId, id).apartments) {
+            const number = f[`apartmentNumber-${apt.id}`];
+            if (number !== undefined && M.findEntrance(next, areaId, id)?.apartments.some((item) => item.id === apt.id)) {
+              next = M.updateApartmentNumber(next, areaId, id, apt.id, number);
+            }
+          }
+        }
         commit(next, 'Eingang gespeichert').then(() => go(`#/area/${areaId}`));
       } catch (err) {
         toast(err.message, 'error');
